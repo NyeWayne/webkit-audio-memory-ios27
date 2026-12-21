@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sound Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 24px;
+            color: #222;
+            background: #f6f6f6;
+        }
+        h1 {
+            font-size: 22px;
+            margin: 0 0 16px;
+        }
+        .panel {
+            background: #fff;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 16px;
+        }
+        .row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        label {
+            min-width: 72px;
+        }
+        input[type="number"] {
+            width: 100px;
+            padding: 6px 8px;
+        }
+        button {
+            padding: 6px 14px;
+            cursor: pointer;
+        }
+        button:disabled,
+        input:disabled {
+            cursor: not-allowed;
+            opacity: 0.6;
+        }
+        .stats p {
+            margin: 6px 0;
+        }
+        .hint {
+            color: #666;
+            font-size: 13px;
+            margin-top: 8px;
+        }
+        .error {
+            color: #b00020;
+            margin-top: 8px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Sound Test</h1>
+
+    <div class="panel">
+        <div class="row">
+            <label for="interval1">Sound 1</label>
+            <span>Interval</span>
+            <input id="interval1" type="number" min="1" step="1" value="10">
+            <span>ms</span>
+            <button id="play1" type="button">Play</button>
+            <button id="stop1" type="button" disabled>Stop</button>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="row">
+            <label for="interval2">Sound 2</label>
+            <span>Interval</span>
+            <input id="interval2" type="number" min="1" step="1" value="10">
+            <span>ms</span>
+            <button id="play2" type="button">Play</button>
+            <button id="stop2" type="button" disabled>Stop</button>
+        </div>
+        <div class="hint">Interval cannot be changed while playing. Stop first. Sounds already started will finish playing.</div>
+        <div id="error" class="error"></div>
+    </div>
+
+    <div class="panel stats">
+        <p>Sound 1 play count: <span id="count1">0</span></p>
+        <p>Sound 2 play count: <span id="count2">0</span></p>
+        <p>Total play count: <span id="countTotal">0</span></p>
+        <p>Elapsed time: <span id="elapsed">00:00:00</span></p>
+    </div>
+
+    <script>
+        const SOUND_FILES = {
+            1: "fort1.mp3",
+            2: "fort2.mp3"
+        };
+
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        let audioContext = null;
+        const buffers = { 1: null, 2: null };
+        const timers = { 1: null, 2: null };
+        const counts = { 1: 0, 2: 0 };
+
+        const errorEl = document.getElementById("error");
+        const count1El = document.getElementById("count1");
+        const count2El = document.getElementById("count2");
+        const countTotalEl = document.getElementById("countTotal");
+        const elapsedEl = document.getElementById("elapsed");
+        let clockStartedAt = null;
+        let clockTimer = null;
+
+        function showError(message) {
+            errorEl.textContent = message;
+        }
+
+        function ensureContext() {
+            if (!audioContext) {
+                audioContext = new AudioContextClass();
+            }
+            if (audioContext.state === "suspended") {
+                return audioContext.resume();
+            }
+            return Promise.resolve();
+        }
+
+        async function loadBuffer(soundId) {
+            if (buffers[soundId]) {
+                return buffers[soundId];
+            }
+            const response = await fetch(SOUND_FILES[soundId]);
+            if (!response.ok) {
+                throw new Error("Cannot load " + SOUND_FILES[soundId]);
+            }
+            const data = await response.arrayBuffer();
+            buffers[soundId] = await audioContext.decodeAudioData(data.slice(0));
+            return buffers[soundId];
+        }
+
+        function updateCountView() {
+            count1El.textContent = String(counts[1]);
+            count2El.textContent = String(counts[2]);
+            countTotalEl.textContent = String(counts[1] + counts[2]);
+        }
+
+        function pad2(value) {
+            return String(value).padStart(2, "0");
+        }
+
+        function updateElapsedView() {
+            const totalSeconds = Math.floor((Date.now() - clockStartedAt) / 1000);
+            const hours = Math.floor(totalSeconds / 3600);
+            const minutes = Math.floor((totalSeconds % 3600) / 60);
+            const seconds = totalSeconds % 60;
+            elapsedEl.textContent = pad2(hours) + ":" + pad2(minutes) + ":" + pad2(seconds);
+        }
+
+        function startClockIfNeeded() {
+            if (clockStartedAt != null) {
+                return;
+            }
+            clockStartedAt = Date.now();
+            updateElapsedView();
+            clockTimer = window.setInterval(updateElapsedView, 250);
+        }
+
+        function playOnce(soundId) {
+            const source = audioContext.createBufferSource();
+            source.buffer = buffers[soundId];
+            source.connect(audioContext.destination);
+            source.start(0);
+            counts[soundId] += 1;
+            updateCountView();
+            startClockIfNeeded();
+        }
+
+        function setPlayingUi(soundId, playing) {
+            document.getElementById("interval" + soundId).disabled = playing;
+            document.getElementById("play" + soundId).disabled = playing;
+            document.getElementById("stop" + soundId).disabled = !playing;
+        }
+
+        function readInterval(soundId) {
+            const value = Number(document.getElementById("interval" + soundId).value);
+            if (!Number.isFinite(value) || value < 1) {
+                return null;
+            }
+            return value;
+        }
+
+        async function startLoop(soundId) {
+            showError("");
+            const interval = readInterval(soundId);
+            if (interval == null) {
+                showError("Sound " + soundId + " interval must be a number greater than 0 ms");
+                return;
+            }
+            if (timers[soundId] != null) {
+                return;
+            }
+
+            try {
+                await ensureContext();
+                await loadBuffer(soundId);
+            } catch (err) {
+                showError(err && err.message ? err.message : "Failed to load sound");
+                return;
+            }
+
+            playOnce(soundId);
+            timers[soundId] = window.setInterval(function () {
+                playOnce(soundId);
+            }, interval);
+            setPlayingUi(soundId, true);
+        }
+
+        function stopLoop(soundId) {
+            if (timers[soundId] == null) {
+                return;
+            }
+            window.clearInterval(timers[soundId]);
+            timers[soundId] = null;
+            setPlayingUi(soundId, false);
+        }
+
+        document.getElementById("play1").addEventListener("click", function () {
+            startLoop(1);
+        });
+        document.getElementById("stop1").addEventListener("click", function () {
+            stopLoop(1);
+        });
+        document.getElementById("play2").addEventListener("click", function () {
+            startLoop(2);
+        });
+        document.getElementById("stop2").addEventListener("click", function () {
+            stopLoop(2);
+        });
+    </script>
+</body>
+</html>
